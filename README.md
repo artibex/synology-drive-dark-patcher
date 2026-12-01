@@ -1,9 +1,16 @@
 # Synology Drive Dark Mode Patcher
 
-Dark mode for the **Synology Drive Client** on Linux — verifiable, repeatable, reversible.
+[![tests](https://github.com/artibex/synology-drive-dark-patcher/actions/workflows/tests.yml/badge.svg)](https://github.com/artibex/synology-drive-dark-patcher/actions/workflows/tests.yml)
+[![docs](https://github.com/artibex/synology-drive-dark-patcher/actions/workflows/docs.yml/badge.svg)](https://artibex.github.io/synology-drive-dark-patcher/)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-For people who run the AUR package `synology-drive` (or Synology's portable
-Linux build) and cannot stand a single white pixel in a dark session.
+Dark mode for the **Synology Drive Client** on Linux — verifiable, repeatable,
+reversible. Made for the AUR package `synology-drive` and everyone who cannot
+stand a single white pixel in a dark session.
+
+![Synology Drive Client in dark mode](docs/assets/screenshot-sync-tasks.png)
+
+*(server name, IP and sync path are blurred — the rest is untouched client UI)*
 
 ```console
 $ git clone https://github.com/artibex/synology-drive-dark-patcher.git
@@ -20,162 +27,74 @@ $ make verify
 ✓ Overlay /home/you/.local/share/synology-drive-dark/dark.qss
 ```
 
-![Synology Drive Client in dark mode](docs/screenshot-sync-tasks.png)
-
-*(server name, IP and sync path are blurred — the rest is untouched client UI)*
-
----
-
 ## Why a patcher and not a stylesheet?
 
-The client has no dark theme and — worse — it **hard-codes widget styles in
-C++** (`setStyleSheet("QDialog { background-color: white; }")` and friends).
-Those calls win over anything an application-wide stylesheet could do, so a
-`QT_STYLE_OVERRIDE`/`qt5ct`/`GTK_THEME` hack only ever styles half of the UI.
-The only place that actually reaches those widgets is the binary's string table.
+The client hard-codes widget styling in C++ (`setStyleSheet("QDialog {
+background-color: white; }")`), and those calls win over any application-wide
+stylesheet. A `qt5ct`/`GTK_THEME`/`QT_STYLE_OVERRIDE` approach always leaves half
+the UI white. This tool patches the actual source of the colours — the string
+table of the binary — plus both widget stylesheets and a Qt overlay for the
+widgets the app does not style itself.
 
-This tool patches, in your home directory (no root needed):
-
-| Layer | File | What it fixes |
-|---|---|---|
-| QSS literals in the binary | `~/.SynologyDrive/SynologyDrive.app/bin/cloud-drive-ui.real` | ~150 hard-coded colours: dialog/card/list backgrounds, selected rows, muted text |
-| Per-widget stylesheet sections | `drive.stylesheet`, `component.default.stylesheet` | surfaces, borders, tables, inputs, tray menu |
-| Qt overlay stylesheet | `~/.local/share/synology-drive-dark/dark.qss` | widgets the app does not style itself: folder picker, checkboxes, scrollbars, menus, tooltips |
-
-A tiny launcher wrapper (`bin/cloud-drive-ui`) re-runs the patcher on every
-start and hands `-stylesheet dark.qss` to Qt, so the theme is self-healing
-after an app self-update.
-
-## Requirements
-
-- Arch/Omarchy (or any distro with the Synology portable build), Qt5 client
-- `python3` (stdlib only — no pip packages), `make`, `bash`
-- The app installed at `~/.SynologyDrive/SynologyDrive.app` (AUR default)
-
-## Make targets
+## Commands
 
 | Target | Effect |
 |---|---|
-| `make` / `make help` | show the command overview |
-| `make apply` | install or re-apply dark mode (stops/restarts the app if running) |
-| `make patch` | alias for `apply` — use after an app update |
-| `make verify` | proof: counts light surfaces that are still left |
-| `make status` | path, version, wrapper/binary/overlay state, pending update hint |
-| `make remove` | restore original binary + stylesheets (backups are kept) |
+| `make apply` | install or re-apply dark mode (stops/restarts the client) |
+| `make patch` | alias for `apply` — the command after an app update |
+| `make verify` | proof: counts light surfaces left, exit code 1 if any |
+| `make status` | path, client version, launcher/binary/overlay state |
+| `make remove` | restore original binary + stylesheets, byte for byte |
 | `make uninstall` | `remove` + delete the state directory |
-| `make dry-run` | print what `apply` would change, write nothing |
-| `make test` | unit + end-to-end tests on a synthetic app tree |
+| `make dry-run` | show what `apply` would change, write nothing |
+| `make test` | 23 unit/end-to-end tests, no installation needed |
+| `make docs` / `make docs-serve` | build / preview the documentation |
 
-Variables: `APP=/path/to/SynologyDrive.app`, `PYTHON=python3.12`,
-`FLAGS="--accent #13ACBA --no-restart"`.
+No root, no pip packages — `python3` (stdlib), `make`, `bash`.
 
-## What it actually does on `apply`
+## Documentation
 
-```
-$ make apply
-Synology Drive Dark Mode Patcher 1.0.0
-  App     /home/you/.SynologyDrive/SynologyDrive.app  (Version 4.2.0 (build 20058))
-  • Binärkopie angelegt: bin/cloud-drive-ui.real
-  • Launcher-Wrapper installiert: bin/cloud-drive-ui
-  • Binary: 146 Literale gepatcht
-      bare 'white'       27
-      bare constants     19
-      rgba text           2
-      surface literals   32
-      text colours       66
-  • drive.stylesheet: 212 Stellen angepasst
-  • component.default.stylesheet: 165 Stellen angepasst
-  • Overlay: ~/.local/share/synology-drive-dark/dark.qss
-
-✓ Keine hellen Flächen mehr (Binary + Stylesheets)
-```
-
-Every replacement is **byte-length preserving** — string offsets inside a
-compiled binary must not shift, otherwise the app crashes. Hex tokens are
-7 characters in, 7 characters out, the bare word `white` becomes `#222 `
-(5 bytes), `rgba(65, 75, 85, 0.60)` becomes `rgba(227,227,231,0.60)`. Anything
-that would not fit is skipped and reported, never truncated.
-
-Accent colours (`#1EB9C7`, `#2AC6D4`, `#0086E5`) and white text *on* accent
-surfaces are deliberately left alone — the tool only rewrites **light,
-desaturated surfaces** and **dark text on dark backgrounds**.
-
-## After an app update
-
-The client updates itself into your home directory and replaces the patched
-files. Then:
-
-```console
-$ make patch      # or: make apply
-```
-
-`make status` warns you when the app version changed since the last patch:
-
-```
-  ⚠ App wurde aktualisiert (4.2.0 → 4.3.0): `make apply` erneut ausführen
-```
-
-If the self-updater replaced `bin/cloud-drive-ui`, the wrapper is gone and the
-app simply starts unpatched — nothing breaks, you just re-apply.
-
-## Uninstall / restore
-
-```console
-$ make remove       # original binary + stylesheets come back (byte-identical)
-$ make uninstall    # ... and the state directory is deleted
-```
-
-Restoration is a plain file copy from
-`~/.local/share/synology-drive-dark/backup/`, verified in the test suite with
-`sha256sum -c`. If the app was updated *after* patching, the backup no longer
-matches that version — don't restore then, just `make apply` on the new files.
-
-## Troubleshooting
-
-| Symptom | Cause / fix |
+| Page | Content |
 |---|---|
-| `✗ Synology Drive Client nicht gefunden` | app not installed or elsewhere: `make apply APP=/opt/Synology/SynologyDrive` or set `SYNOLOGY_DRIVE_APP` |
-| `Text file busy` | the UI was running: `synology-drive stop`, then `make apply` (the tool normally does this itself) |
-| Window rules / WM_CLASS break | the wrapper uses `exec -a cloud-drive-ui`, which keeps `WM_CLASS=cloud-drive-ui`; if you replaced it by hand, re-run `make apply` |
-| `make verify` reports leftovers | send the output in an issue — that is exactly the signal this tool is built on |
-| Text looks washed out | your monitor's HDR/gamma; the palette is `#1E1E22` surfaces on `#E3E3E7` text |
-| Restore after a failed experiment | `make remove`, or copy the pristine binary from the backup dir over `bin/cloud-drive-ui` |
+| [Overview](docs/index.md) | what it does, screenshots, requirements |
+| [Installation](docs/installation.md) | clone, apply, verify, uninstall, custom paths |
+| [Usage](docs/usage.md) | every make target, CLI flags, workflow after updates |
+| [How it works](docs/how-it-works.md) | the three patch layers, literal shapes, length preservation |
+| [Verification](docs/verification.md) | what `verify` checks, test coverage, CI |
+| [Troubleshooting](docs/troubleshooting.md) | symptom → fix table, diagnostics |
+| [Known limitations](docs/known-limitations.md) | busy toast, wizard step rail, white icons |
+| [Development](docs/development.md) | layout, adding literals for a new client version, releasing |
+
+Full documentation site: <https://artibex.github.io/synology-drive-dark-patcher/>
+
+## How it works in one paragraph
+
+Three layers are patched in your home directory: ~150 colour literals inside
+`bin/cloud-drive-ui.real` (byte-length preserving, so string offsets never
+move), both per-widget stylesheets (`drive.stylesheet`,
+`component.default.stylesheet`), and a Qt overlay stylesheet for widgets the app
+does not style itself. A small launcher wrapper in `bin/cloud-drive-ui`
+re-applies the patch on every start and passes `-stylesheet`. Backups and a
+manifest with sha256 hashes live in `~/.local/share/synology-drive-dark/`, which
+is what makes `make remove` a byte-identical restore.
+
+## CI/CD
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| [`tests.yml`](.github/workflows/tests.yml) | push, PR, manual | unit tests on Python 3.9/3.11/3.12, CLI smoke test, `apply → verify` against a synthetic install |
+| [`docs.yml`](.github/workflows/docs.yml) | push/PR touching docs | `mkdocs build --strict` (dead links fail the build) + deploy to GitHub Pages on `master` |
 
 ## Known limitations
 
-- **Busy toast** ("Checking username and password…") stays white. It is painted
-  in the app's own `paintEvent`, so neither QSS nor palette reaches it. Using
-  `QT_QPA_PLATFORMTHEME=gtk3` would fix the palette but drags GTK's
-  `text-scaling-factor` into the app and blows the UI up — rejected on purpose.
-- **Wizard step rail** shows bare numbers instead of circles: the circle is a
-  per-start regenerated PNG (`tmp_tab.png`) that had to be replaced by a colour.
-- Some icons are white PNGs (folder/NAS glyphs) — visually fine on dark,
-  left untouched.
-- Patches a *specific* client generation (4.x). If a future build changes the
-  literal layout, `make verify` will tell you before you notice in the UI.
+- the busy toast (“Checking username and password…”) stays white — painted in
+  `paintEvent`, unreachable from QSS or palette
+- wizard step numbers lose their circle graphic (regenerated PNG)
+- the literal list matches client 4.2.0; `make verify` reports anything new
 
-## Development
-
-```console
-$ make test          # 21 tests, no app installation required
-$ make dry-run       # inspect what would happen on your machine
-$ ./patcher.py --help
-```
-
-The test suite builds a synthetic `SynologyDrive.app` containing every literal
-shape found in the real binary (properties with odd spacing, `rgb()`, `rgba()`
-text colours, bare `white`, bare hex constants) and asserts:
-
-- patch length is preserved, patched output contains no light surfaces
-- patching twice changes nothing
-- accents and white-on-accent text survive
-- `apply → verify → remove` restores the original files byte for byte
-- `--dry-run` writes nothing, `uninstall` deletes the state directory
-
-Contributions are welcome — most useful: verifying the literal list against a
-new client version, and reports from `make verify` on other distros.
+Details and reasoning: [docs/known-limitations.md](docs/known-limitations.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Not affiliated with Synology. Use at your own
-risk; the tool only touches files in your home directory and keeps backups.
+MIT — not affiliated with Synology. Runs entirely in your home directory and
+keeps backups, but use it at your own risk.
