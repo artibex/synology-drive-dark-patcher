@@ -1,0 +1,37 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run test suite
+        run: python -m unittest discover -s tests -v
+      - name: Patcher CLI smoke test
+        run: python patcher.py --help
+      - name: Dry-run against a synthetic install
+        run: |
+          python - <<'PY'
+          import sys, pathlib
+          sys.path.insert(0, ".")
+          import patcher
+          root = pathlib.Path("build/SynologyDrive.app")
+          (root / "bin").mkdir(parents=True, exist_ok=True)
+          (root / "bin" / "cloud-drive-ui").write_bytes(b"\x7fELF" + b"\x00" * 8)
+          (root / "drive.stylesheet").write_text("QWidget { background: #FFFFFF; }")
+          (root / "component.default.stylesheet").write_text("QWidget { color: #2E3032; }")
+          (root / "INFO").write_text("major_version = 4\n")
+          PY
+          python patcher.py apply --app build/SynologyDrive.app --data build/state --no-restart
+          python patcher.py verify --app build/SynologyDrive.app --data build/state
