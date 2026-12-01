@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# local experiments / backups
+*.orig
+*.bak
+state/
+sandbox/
